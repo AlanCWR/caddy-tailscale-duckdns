@@ -1,4 +1,4 @@
-FROM caddy:2.11.4-builder-alpine AS builder
+FROM caddy:2.11.9-builder-alpine AS builder
 
 RUN xcaddy build \
     --with github.com/tailscale/caddy-tailscale \
@@ -10,7 +10,7 @@ RUN xcaddy build \
 # COPY --from=builder /usr/bin/caddy /usr/bin/caddy
 
 # From https://github.com/caddyserver/caddy-docker/blob/master/2.10/alpine/Dockerfile
-FROM alpine:3.21
+FROM alpine:3.24.4
 
 RUN mkdir -p \
   /config/caddy \
