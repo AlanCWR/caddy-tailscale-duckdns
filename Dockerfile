@@ -10,7 +10,7 @@ RUN xcaddy build \
 # COPY --from=builder /usr/bin/caddy /usr/bin/caddy
 
 # From https://github.com/caddyserver/caddy-docker/blob/master/2.10/alpine/Dockerfile
-FROM alpine:3.24.4
+FROM alpine:3.25.0
 
 RUN mkdir -p \
   /config/caddy \
