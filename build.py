@@ -20,32 +20,33 @@ from rich.pretty import pprint
 _here = Path(__file__).resolve().parent
 docker_file = _here / "Dockerfile"
 version_file = _here / "VERSION"
-app = typer.Typer()
-RequiredOption = Annotated[str, typer.Option()]
+env_file = _here / ".env"
+app = typer.Typer(no_args_is_help=True, help="Cross-platform docker build assistant and version updater.")
+RequiredOption = Annotated[str, typer.Option(prompt=True)]
+
+
+def parse_env_file(text: str) -> dict[str, str]:
+    matches = re.findall(r"^([^=]*)=(.*)$", text, flags=re.MULTILINE)
+    result = dict(matches)
+    return result
 
 
 def remove_manifest(repo: str, tag: str):
     cmd = ["podman", "manifest", "rm", f"{repo}:{tag}"]
     rich.print(f"Running `{' '.join(cmd)}` in {_here}")
-    subprocess.run(
-        args=cmd, cwd=_here, capture_output=False, text=True, encoding="utf-8"
-    )
+    subprocess.run(args=cmd, cwd=_here, capture_output=False, text=True, encoding="utf-8")
 
 
 def remove_image(repo: str, tag: str):
     cmd = ["podman", "image", "rm", f"{repo}:{tag}"]
     rich.print(f"Running `{' '.join(cmd)}` in {_here}")
-    subprocess.run(
-        args=cmd, cwd=_here, capture_output=False, text=True, encoding="utf-8"
-    )
+    subprocess.run(args=cmd, cwd=_here, capture_output=False, text=True, encoding="utf-8")
 
 
 def create_manifest(repo: str, tag: str):
     cmd = ["podman", "manifest", "create", f"{repo}:{tag}"]
     rich.print(f"Running `{' '.join(cmd)}` in {_here}")
-    result = subprocess.run(
-        args=cmd, cwd=_here, capture_output=False, text=True, encoding="utf-8"
-    )
+    result = subprocess.run(args=cmd, cwd=_here, capture_output=False, text=True, encoding="utf-8")
     result.check_returncode()
 
 
@@ -60,28 +61,27 @@ def docker_build(repo: str, tag: str):
         ".",
     ]
     rich.print(f"Running `{' '.join(cmd)}` in {_here}")
-    result = subprocess.run(
-        args=cmd, cwd=_here, capture_output=False, text=True, encoding="utf-8"
-    )
+    result = subprocess.run(args=cmd, cwd=_here, capture_output=False, text=True, encoding="utf-8")
     result.check_returncode()
 
 
 def push_manifest(repo: str, tag: str):
     cmd = ["docker", "manifest", "push", f"{repo}:{tag}"]
     rich.print(f"Running `{' '.join(cmd)}` in {_here}")
-    result = subprocess.run(
-        args=cmd, cwd=_here, capture_output=False, text=True, encoding="utf-8"
-    )
+    result = subprocess.run(args=cmd, cwd=_here, capture_output=False, text=True, encoding="utf-8")
     result.check_returncode()
 
 
 def update_dockerfile(text: str, **kwargs: str):
     for repo, tag in kwargs.items():
         rich.print(f"Updating tag for {repo} to {tag}")
-        text = re.sub(
-            rf"^FROM {repo}:\S+", f"FROM {repo}:{tag}", text, flags=re.MULTILINE
-        )
+        text = re.sub(rf"^FROM {repo}:\S+", f"FROM {repo}:{tag}", text, flags=re.MULTILINE)
     return text
+
+
+def get_pinned_versions(text: str) -> dict[str, str]:
+    matches = re.findall(r"^FROM (\S+):(\S+)", text, flags=re.MULTILINE)
+    return dict(matches)
 
 
 def get_docker_tags(repo: str, n: int):
@@ -113,16 +113,28 @@ def run_docker_build(repo: str, tag: str, remove: bool = False):
 
 
 @app.command()
+def version():
+    """Read the versions pinned in the local repository."""
+    with docker_file.open(mode="r") as f:
+        text = f.read()
+    docker_images = get_pinned_versions(text)
+    rich.print(f"pinned images are: {docker_images}")
+    with version_file.open(mode="r") as f:
+        tag = f.read()
+    rich.print(f"repo version is {tag}")
+
+
+@app.command()
 def query_tags(n: int = 16):
+    """Ask docker hub what the latest available tags are."""
     caddy = get_docker_tags("caddy", n)
     alpine = get_docker_tags("alpine", n)
     pprint({"caddy": caddy, "alpine": alpine}, expand_all=True)
 
 
 @app.command()
-def update_image(
-    *, caddy: RequiredOption, alpine: RequiredOption, new_version: RequiredOption
-):
+def update_image(*, caddy: RequiredOption, alpine: RequiredOption, new_version: RequiredOption):
+    """Set new pins in the local repository."""
     caddy_version = re.match(r"\d[\d\.]*", caddy)[0]
     caddy_tag = f"{caddy_version}-builder-alpine"
     with docker_file.open(mode="r") as f:
@@ -136,12 +148,41 @@ def update_image(
 
 
 @app.command()
-def build_image(repo: str = "docker.io/alancwr/caddy-tailscale-duckdns"):
+def docker_login(user: str = "alancwr"):
+    """Run docker login so that pushing works."""
+    with env_file.open(mode="r") as f:
+        docker_pat = parse_env_file(f.read())["DOCKER_PAT"]
+    cmd = ["docker", "login", "-u", user, "--password-stdin", "docker.io"]
+    rich.print(f"Running `{' '.join(cmd)}` in {_here}")
+    result = subprocess.run(args=cmd, cwd=_here, capture_output=False, text=True, encoding="utf-8", input=docker_pat)
+    result.check_returncode()
+
+
+@app.command()
+def build_image(
+    repo: str = "docker.io/alancwr/caddy-tailscale-duckdns", replace: Annotated[bool, typer.Option()] = False
+):
+    """Build the docker image and push it to docker hub."""
     with version_file.open(mode="r") as f:
         tag = f.read()
     rich.print(f"Running build for {repo}:{tag}")
-    run_docker_build(repo, tag)
+    run_docker_build(repo, tag, remove=replace)
     run_docker_build(repo, "latest", remove=True)
+
+
+@app.command()
+def main():
+    """Do the whole process end-to-end."""
+    version()
+    query_tags()
+    update = typer.confirm("Do you want to update the docker image?", abort=True)
+    update_image(
+        caddy=typer.prompt("Caddy version"),
+        alpine=typer.prompt("Alpine version"),
+        new_version=typer.prompt("New docker image version"),
+    )
+    docker_login()
+    build_image()
 
 
 if __name__ == "__main__":
