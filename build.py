@@ -22,7 +22,6 @@ docker_file = _here / "Dockerfile"
 version_file = _here / "VERSION"
 env_file = _here / ".env"
 app = typer.Typer(no_args_is_help=True, help="Cross-platform docker build assistant and version updater.")
-RequiredOption = Annotated[str, typer.Option(prompt=True)]
 
 
 def parse_env_file(text: str) -> dict[str, str]:
@@ -72,7 +71,7 @@ def push_manifest(repo: str, tag: str):
     result.check_returncode()
 
 
-def update_dockerfile(text: str, **kwargs: str):
+def update_dockerfile(text: str, **kwargs: str) -> str:
     for repo, tag in kwargs.items():
         rich.print(f"Updating tag for {repo} to {tag}")
         text = re.sub(rf"^FROM {repo}:\S+", f"FROM {repo}:{tag}", text, flags=re.MULTILINE)
@@ -84,7 +83,7 @@ def get_pinned_versions(text: str) -> dict[str, str]:
     return dict(matches)
 
 
-def get_docker_tags(repo: str, n: int):
+def get_docker_tags(repo: str, n: int) -> list[str]:
     response = requests.get(
         f"https://registry.hub.docker.com/v2/repositories/library/{repo}/tags",
         params={"page_size": n},
@@ -125,7 +124,7 @@ def version():
 
 
 @app.command()
-def query_tags(n: int = 16):
+def query_tags(n: Annotated[int, typer.Option(help="How many of the latest tags to view for each repo.")] = 16):
     """Ask docker hub what the latest available tags are."""
     caddy = get_docker_tags("caddy", n)
     alpine = get_docker_tags("alpine", n)
@@ -133,7 +132,12 @@ def query_tags(n: int = 16):
 
 
 @app.command()
-def update_image(*, caddy: RequiredOption, alpine: RequiredOption, new_version: RequiredOption):
+def update_image(
+    *,
+    caddy: Annotated[str, typer.Option(prompt=True, help="The new version to pin for caddy.")],
+    alpine: Annotated[str, typer.Option(prompt=True, help="The new version to pin for alpine.")],
+    new_version: Annotated[str, typer.Option(prompt=True, help="The new version to tag our image with.")],
+):
     """Set new pins in the local repository."""
     caddy_version = re.match(r"\d[\d\.]*", caddy)[0]
     caddy_tag = f"{caddy_version}-builder-alpine"
@@ -148,7 +152,7 @@ def update_image(*, caddy: RequiredOption, alpine: RequiredOption, new_version: 
 
 
 @app.command()
-def docker_login(user: str = "alancwr"):
+def docker_login(user: Annotated[str, typer.Option(help="Docker hub username.")] = "alancwr"):
     """Run docker login so that pushing works."""
     with env_file.open(mode="r") as f:
         docker_pat = parse_env_file(f.read())["DOCKER_PAT"]
@@ -160,7 +164,8 @@ def docker_login(user: str = "alancwr"):
 
 @app.command()
 def build_image(
-    repo: str = "docker.io/alancwr/caddy-tailscale-duckdns", replace: Annotated[bool, typer.Option()] = False
+    repo: Annotated[str, typer.Option(help="Docker image repo to publish to.")] = "docker.io/alancwr/caddy-tailscale-duckdns",
+    replace: Annotated[bool, typer.Option(help="Overwrite an existing image/manifest with the same tag")] = False,
 ):
     """Build the docker image and push it to docker hub."""
     with version_file.open(mode="r") as f:
